@@ -8,7 +8,7 @@
 set -eu
 
 # Locate lib
-self_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+self_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 lib_file=""
 if [ -f "$self_dir/../lib/agent-resume-history.sh" ]; then
     lib_file="$self_dir/../lib/agent-resume-history.sh"
@@ -47,6 +47,7 @@ else
         [ -f "$m" ] || return 1
         [ ! -L "$m" ] || return 1
         [ -w "$m" ] || return 1
+        # shellcheck disable=SC3067
         if ! [ -O "$m" ] 2>/dev/null; then
             c_uid=$(id -u 2>/dev/null || :)
             # Guarded: GNU stat fails BSD's -f format with stdout noise, so a

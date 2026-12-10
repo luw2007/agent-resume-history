@@ -379,7 +379,7 @@ record_cell "Install: Hooks JSON additive merge preserves existing hooks" "PASS"
 # -----------------------------------------------------------------------------
 PTY_RUNNER="$E2E_TMP/pty_runner.py"
 cat > "$PTY_RUNNER" << 'EOF'
-import pty, os, sys, subprocess
+import os, pty, select, signal, sys, time
 
 shell = sys.argv[1]
 script_file = sys.argv[2]
@@ -390,36 +390,56 @@ env.pop("AHR_FORCE_INTERACTIVE", None)
 if shell == "bash":
     cmd = ["bash", "--rcfile", script_file, "-i"]
 elif shell == "zsh":
-    cmd = ["zsh", "-i", script_file]
+    cmd = ["zsh", "--no-globalrcs", "-i", script_file]
 elif shell == "fish":
     cmd = ["fish", "-i", script_file]
 else:
     sys.exit(1)
 
-master, slave = pty.openpty()
-p = subprocess.Popen(
-    cmd,
-    stdin=slave,
-    stdout=slave,
-    stderr=slave,
-    close_fds=True,
-    env=env
-)
-os.close(slave)
+pid, master = pty.fork()
+if pid == 0:
+    os.execvpe(cmd[0], cmd, env)
 
-output = []
+output = bytearray()
+deadline = time.monotonic() + 60.0
+timed_out = False
+
 while True:
-    try:
-        data = os.read(master, 4096)
-        if not data:
-            break
-        output.append(data)
-    except OSError:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        timed_out = True
         break
+    ready, _, _ = select.select([master], [], [], min(0.5, remaining))
+    if ready:
+        try:
+            data = os.read(master, 4096)
+            if not data:
+                break
+            output.extend(data)
+        except OSError:
+            break
+    else:
+        done_pid, status = os.waitpid(pid, os.WNOHANG)
+        if done_pid == pid:
+            os.close(master)
+            sys.exit(os.waitstatus_to_exitcode(status))
+
+if timed_out:
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        pass
+    try:
+        os.waitpid(pid, 0)
+    except OSError:
+        pass
+    os.close(master)
+    sys.stderr.write(f"PTY timeout running {cmd}:\n{output.decode('utf-8', 'replace')}\n")
+    sys.exit(124)
 
 os.close(master)
-p.wait()
-sys.exit(p.returncode)
+_, status = os.waitpid(pid, 0)
+sys.exit(os.waitstatus_to_exitcode(status))
 EOF
 
 # -----------------------------------------------------------------------------
@@ -866,7 +886,7 @@ set +e
 "$WORKSPACE_ROOT/install.sh" >/dev/null 2>&1
 INSTALL_STATUS=$?
 set -e
-if [ $INSTALL_STATUS -ne 0 ] && [ "$HOME/.code/hooks.json" ]; then
+if [ $INSTALL_STATUS -ne 0 ] && [ -f "$HOME/.code/hooks.json" ]; then
     # Restore valid hooks.json
     cat > "$HOME/.code/hooks.json" << 'EOF'
 {"hooks":{"PreToolUse":[{"type":"command","command":"echo pre_code"}]}}

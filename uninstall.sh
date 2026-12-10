@@ -5,7 +5,9 @@ set -euo pipefail
 TARGET_DIR="${AHR_HOME:-${HOME:-}/.local/share/agent-resume-history}"
 AHR_BLOCK_START="# >>> agent-resume-history initialize >>>"
 AHR_BLOCK_END="# <<< agent-resume-history initialize <<<"
+# shellcheck disable=SC2016
 HOOK_COMMAND='"${AHR_HOME:-$HOME/.local/share/agent-resume-history}/bin/agent-resume-history-hook" 2>/dev/null || :'
+# shellcheck disable=SC2016
 AGY_HOOK_COMMAND='"${AHR_HOME:-$HOME/.local/share/agent-resume-history}/bin/agent-resume-history-hook" 2>/dev/null || :; printf '\''{}\n'\'
 AGY_HOOK_FILE="${HOME:-}/.gemini/config/hooks.json"
 RUNTIME_FILES=(

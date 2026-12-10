@@ -1,0 +1,57 @@
+name: Bug report
+description: Report a bug in shell history recording, hooks, installation, or uninstallation
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the unexpected behavior and what you expected instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS
+        - Linux
+        - WSL (Linux on Windows)
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: shell
+    attributes:
+      label: Shell
+      options:
+        - Bash
+        - Zsh
+        - Fish
+        - Multiple / Installer
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent CLI and version
+      placeholder: "e.g. agy 1.5.27, claude 1.x, omp 0.x"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `./install.sh --verify`
+        2. Launch `<agent>`
+        3. Exit and press Up
+    validations:
+      required: true
+  - type: textarea
+    id: verify_output
+    attributes:
+      label: Output of `./install.sh --verify`
+      description: Paste output with any sensitive paths redacted.
+      render: text

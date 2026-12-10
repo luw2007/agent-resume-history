@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and Discussions
+    url: https://github.com/luw2007/agent-resume-history/discussions
+    about: Ask usage questions or share workflows with the community.
+  - name: Security Vulnerability Report
+    url: https://github.com/luw2007/agent-resume-history/security/advisories/new
+    about: Privately report a security issue instead of opening a public issue.

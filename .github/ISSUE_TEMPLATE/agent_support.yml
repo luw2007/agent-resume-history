@@ -1,0 +1,32 @@
+name: Agent CLI support request
+description: Request Agent Resume History support for another AI agent CLI
+title: "[Agent]: "
+labels: ["enhancement"]
+body:
+  - type: input
+    id: cli_name
+    attributes:
+      label: Agent CLI name and executable
+      placeholder: "e.g. Antigravity CLI (`agy`)"
+    validations:
+      required: true
+  - type: input
+    id: resume_cmd
+    attributes:
+      label: Exact resume command syntax
+      description: How does this CLI resume a saved session by ID?
+      placeholder: "e.g. `myagent --resume <UUID>`"
+    validations:
+      required: true
+  - type: textarea
+    id: lifecycle
+    attributes:
+      label: Lifecycle hook or extension mechanism
+      description: Link to official docs or describe how the CLI exposes the session/conversation UUID on session start.
+    validations:
+      required: true
+  - type: textarea
+    id: bypass_flags
+    attributes:
+      label: Non-interactive, resume, and utility flags/subcommands to bypass
+      placeholder: "e.g. `-p`, `--print`, `--resume`, `--continue`, `models`"

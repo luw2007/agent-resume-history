@@ -135,7 +135,7 @@ ahr_run() {
 
     # Load lib
     if [ -f "$ahr_root/lib/agent-resume-history.sh" ]; then
-        # shellcheck disable=SC1090
+        # shellcheck disable=SC1090,SC1091
         . "$ahr_root/lib/agent-resume-history.sh"
     fi
 
@@ -212,6 +212,7 @@ _ahr_define_wrappers() {
                 continue
             fi
         elif [ -n "${ZSH_VERSION:-}" ]; then
+            # shellcheck disable=SC2004,SC2154
             if (( $+functions[$_ahr_cmd] )); then
                 continue
             fi

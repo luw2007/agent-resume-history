@@ -6,32 +6,79 @@ AHR_SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGET_DIR="${AHR_HOME:-${HOME:-}/.local/share/agent-resume-history}"
 AHR_BLOCK_START="# >>> agent-resume-history initialize >>>"
 AHR_BLOCK_END="# <<< agent-resume-history initialize <<<"
+# shellcheck disable=SC2016
 HOOK_COMMAND='"${AHR_HOME:-$HOME/.local/share/agent-resume-history}/bin/agent-resume-history-hook" 2>/dev/null || :'
+# shellcheck disable=SC2016
 AGY_HOOK_COMMAND='"${AHR_HOME:-$HOME/.local/share/agent-resume-history}/bin/agent-resume-history-hook" 2>/dev/null || :; printf '\''{}\n'\'
 MODE="install"
+STRICT=0
+REQUESTED_SHELLS=""
+BUN_MISSING=0
+SELECTED_SHELLS=()
 
 usage() {
     cat <<'EOF'
-Usage: ./install.sh [--dry-run | --verify]
+Usage: ./install.sh [--dry-run | --verify] [--strict] [--shells SHELLS]
 
-  --dry-run  Validate prerequisites and existing hook JSON, then print the
-             exact planned filesystem changes without making any changes.
-  --verify   Read only: verify the installed files, shell blocks, and hooks.
+  --dry-run         Validate prerequisites and existing hook JSON, then print
+                    the exact planned filesystem changes without making changes.
+  --verify          Read only: verify the installed files, shell blocks, and hooks.
+  --strict          Require all supported shells (bash, zsh, fish) and bun.
+  --shells SHELLS   Comma-separated shells to configure/verify (bash,zsh,fish).
+                    Default: every supported shell installed on this machine.
 EOF
 }
 
-if [ "$#" -gt 1 ]; then
-    usage >&2
-    exit 2
-fi
-if [ "$#" -eq 1 ]; then
+while [ "$#" -gt 0 ]; do
     case "$1" in
-        --dry-run) MODE="dry-run" ;;
-        --verify) MODE="verify" ;;
-        -h|--help) usage; exit 0 ;;
-        *) printf 'Error: unknown option: %s\n' "$1" >&2; usage >&2; exit 2 ;;
+        --dry-run)
+            if [ "$MODE" = "verify" ]; then
+                printf 'Error: --dry-run and --verify cannot be combined\n' >&2
+                usage >&2
+                exit 2
+            fi
+            MODE="dry-run"
+            ;;
+        --verify)
+            if [ "$MODE" = "dry-run" ]; then
+                printf 'Error: --dry-run and --verify cannot be combined\n' >&2
+                usage >&2
+                exit 2
+            fi
+            MODE="verify"
+            ;;
+        --strict)
+            STRICT=1
+            ;;
+        --shells)
+            if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+                printf 'Error: --shells requires a comma-separated value (e.g. bash,zsh)\n' >&2
+                usage >&2
+                exit 2
+            fi
+            REQUESTED_SHELLS="$2"
+            shift
+            ;;
+        --shells=*)
+            REQUESTED_SHELLS="${1#--shells=}"
+            if [ -z "$REQUESTED_SHELLS" ]; then
+                printf 'Error: --shells requires a comma-separated value (e.g. bash,zsh)\n' >&2
+                usage >&2
+                exit 2
+            fi
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            printf 'Error: unknown option: %s\n' "$1" >&2
+            usage >&2
+            exit 2
+            ;;
     esac
-fi
+    shift
+done
 
 BASH_RC="${HOME:-}/.bashrc"
 BASH_PROFILE="${HOME:-}/.bash_profile"
@@ -60,6 +107,64 @@ RUNTIME_FILES=(
 fail() {
     printf 'Error: %s\n' "$*" >&2
     exit 1
+}
+
+shell_selected() {
+    local want="$1" s
+    for s in "${SELECTED_SHELLS[@]+"${SELECTED_SHELLS[@]}"}"; do
+        [ "$s" = "$want" ] && return 0
+    done
+    return 1
+}
+
+resolve_shells() {
+    SELECTED_SHELLS=()
+    BUN_MISSING=0
+    if [ -n "$REQUESTED_SHELLS" ]; then
+        local want_bash=0 want_zsh=0 want_fish=0 item
+        local IFS=','
+        for item in $REQUESTED_SHELLS; do
+            case "$item" in
+                bash) want_bash=1 ;;
+                zsh) want_zsh=1 ;;
+                fish) want_fish=1 ;;
+                *)
+                    printf 'Error: unsupported shell in --shells: %s (expected bash, zsh, or fish)\n' "$item" >&2
+                    exit 2
+                    ;;
+            esac
+        done
+        [ "$want_bash" -eq 1 ] && SELECTED_SHELLS+=("bash")
+        [ "$want_zsh" -eq 1 ] && SELECTED_SHELLS+=("zsh")
+        [ "$want_fish" -eq 1 ] && SELECTED_SHELLS+=("fish")
+        local sh_name
+        for sh_name in "${SELECTED_SHELLS[@]+"${SELECTED_SHELLS[@]}"}"; do
+            command -v "$sh_name" >/dev/null 2>&1 || fail "$sh_name was requested via --shells but is not installed"
+        done
+    elif [ "$STRICT" -eq 1 ]; then
+        SELECTED_SHELLS=(bash zsh fish)
+        local sh_name
+        for sh_name in bash zsh fish; do
+            command -v "$sh_name" >/dev/null 2>&1 || fail "$sh_name is required in --strict mode"
+        done
+    else
+        local sh_name
+        for sh_name in bash zsh fish; do
+            if command -v "$sh_name" >/dev/null 2>&1; then
+                SELECTED_SHELLS+=("$sh_name")
+            fi
+        done
+        if [ "${#SELECTED_SHELLS[@]}" -eq 0 ]; then
+            fail "at least one supported shell (bash, zsh, or fish) is required"
+        fi
+    fi
+
+    if ! command -v bun >/dev/null 2>&1; then
+        if [ "$STRICT" -eq 1 ]; then
+            fail "bun is required in --strict mode"
+        fi
+        BUN_MISSING=1
+    fi
 }
 
 nearest_existing_parent() {
@@ -237,9 +342,10 @@ preflight() {
     case "$HOME" in /*) ;; *) fail "HOME must be an absolute path" ;; esac
     case "$TARGET_DIR" in /*) ;; *) fail "AHR_HOME must be an absolute path" ;; esac
     local prerequisite
-    for prerequisite in bash fish zsh bun python3; do
+    for prerequisite in bash python3; do
         command -v "$prerequisite" >/dev/null 2>&1 || fail "$prerequisite is required"
     done
+    resolve_shells
 
     local rel
     for rel in "${RUNTIME_FILES[@]}"; do
@@ -247,13 +353,24 @@ preflight() {
         [ -r "$AHR_SOURCE_DIR/$rel" ] || fail "required source artifact is unreadable: $AHR_SOURCE_DIR/$rel"
     done
 
+    local rc_targets=()
+    if shell_selected bash; then
+        rc_targets+=("$BASH_RC")
+        if [ -e "$BASH_PROFILE" ] || [ -L "$BASH_PROFILE" ]; then
+            rc_targets+=("$BASH_PROFILE")
+        fi
+    fi
+    if shell_selected zsh; then
+        rc_targets+=("$ZSH_RC")
+    fi
+    if shell_selected fish; then
+        rc_targets+=("$FISH_RC")
+    fi
+
     local path
-    for path in "$BASH_RC" "$ZSH_RC" "$FISH_RC" "${HOOK_FILES[@]}" "$AGY_HOOK_FILE"; do
+    for path in "${rc_targets[@]+"${rc_targets[@]}"}" "${HOOK_FILES[@]}" "$AGY_HOOK_FILE"; do
         validate_destination "$path" file
     done
-    if [ -e "$BASH_PROFILE" ] || [ -L "$BASH_PROFILE" ]; then
-        validate_destination "$BASH_PROFILE" file
-    fi
     validate_destination "$TARGET_DIR" directory
     for path in "$TARGET_DIR/bin" "$TARGET_DIR/lib" "$TARGET_DIR/adapters" "$TARGET_DIR/shell"; do
         validate_destination "$path" directory
@@ -261,7 +378,9 @@ preflight() {
     for rel in "${RUNTIME_FILES[@]}"; do
         validate_destination "$TARGET_DIR/$rel" file
     done
-    validate_rc_blocks "$BASH_RC" "$BASH_PROFILE" "$ZSH_RC" "$FISH_RC"
+    if [ "${#rc_targets[@]}" -gt 0 ]; then
+        validate_rc_blocks "${rc_targets[@]}"
+    fi
     validate_hooks_json "${HOOK_FILES[@]}"
     validate_agy_hook_json "$AGY_HOOK_FILE"
 }
@@ -273,17 +392,38 @@ print_plan() {
     for rel in "${RUNTIME_FILES[@]}"; do
         printf 'PLAN copy: %s -> %s/%s\n' "$AHR_SOURCE_DIR/$rel" "$TARGET_DIR" "$rel"
     done
-    printf 'PLAN configure shell: %s -> source %s/shell/agent-resume-history.sh\n' "$BASH_RC" "$TARGET_DIR"
-    if [ -e "$BASH_PROFILE" ]; then
-        printf 'PLAN configure shell: %s -> source %s/shell/agent-resume-history.sh\n' "$BASH_PROFILE" "$TARGET_DIR"
+    if shell_selected bash; then
+        printf 'PLAN configure shell: %s -> source %s/shell/agent-resume-history.sh\n' "$BASH_RC" "$TARGET_DIR"
+        if [ -e "$BASH_PROFILE" ]; then
+            printf 'PLAN configure shell: %s -> source %s/shell/agent-resume-history.sh\n' "$BASH_PROFILE" "$TARGET_DIR"
+        fi
+    elif [ -n "$REQUESTED_SHELLS" ]; then
+        printf 'SKIP shell (not selected): bash\n'
+    else
+        printf 'SKIP shell (not installed): bash\n'
     fi
-    printf 'PLAN configure shell: %s -> source %s/shell/agent-resume-history.sh\n' "$ZSH_RC" "$TARGET_DIR"
-    printf 'PLAN configure shell: %s -> source %s/shell/agent-resume-history.fish\n' "$FISH_RC" "$TARGET_DIR"
+    if shell_selected zsh; then
+        printf 'PLAN configure shell: %s -> source %s/shell/agent-resume-history.sh\n' "$ZSH_RC" "$TARGET_DIR"
+    elif [ -n "$REQUESTED_SHELLS" ]; then
+        printf 'SKIP shell (not selected): zsh\n'
+    else
+        printf 'SKIP shell (not installed): zsh\n'
+    fi
+    if shell_selected fish; then
+        printf 'PLAN configure shell: %s -> source %s/shell/agent-resume-history.fish\n' "$FISH_RC" "$TARGET_DIR"
+    elif [ -n "$REQUESTED_SHELLS" ]; then
+        printf 'SKIP shell (not selected): fish\n'
+    else
+        printf 'SKIP shell (not installed): fish\n'
+    fi
     local hook_file
     for hook_file in "${HOOK_FILES[@]}"; do
         printf 'PLAN merge hook: %s -> hooks.SessionStart\n' "$hook_file"
     done
     printf 'PLAN merge hook: %s -> agent-resume-history.SessionStart\n' "$AGY_HOOK_FILE"
+    if [ "$BUN_MISSING" -eq 1 ]; then
+        printf 'NOTE: bun not found; OMP and Pi adapters require Bun (Claude, Codex, Traex, and Antigravity work without it).\n'
+    fi
     printf 'MANUAL after install: review and approve Codex/Traex hooks with /hooks.\n'
 }
 
@@ -523,8 +663,36 @@ verify_install() {
         fi
     done
 
-    local rc_file source_file
-    while IFS='|' read -r rc_file source_file; do
+    local rc_pairs=()
+    if shell_selected bash; then
+        rc_pairs+=("$BASH_RC|$TARGET_DIR/shell/agent-resume-history.sh")
+        if [ -e "$BASH_PROFILE" ]; then
+            rc_pairs+=("$BASH_PROFILE|$TARGET_DIR/shell/agent-resume-history.sh")
+        fi
+    elif [ -n "$REQUESTED_SHELLS" ]; then
+        printf 'SKIP shell block (not selected): %s\n' "$BASH_RC"
+    else
+        printf 'SKIP shell block (not installed): %s\n' "$BASH_RC"
+    fi
+    if shell_selected zsh; then
+        rc_pairs+=("$ZSH_RC|$TARGET_DIR/shell/agent-resume-history.sh")
+    elif [ -n "$REQUESTED_SHELLS" ]; then
+        printf 'SKIP shell block (not selected): %s\n' "$ZSH_RC"
+    else
+        printf 'SKIP shell block (not installed): %s\n' "$ZSH_RC"
+    fi
+    if shell_selected fish; then
+        rc_pairs+=("$FISH_RC|$TARGET_DIR/shell/agent-resume-history.fish")
+    elif [ -n "$REQUESTED_SHELLS" ]; then
+        printf 'SKIP shell block (not selected): %s\n' "$FISH_RC"
+    else
+        printf 'SKIP shell block (not installed): %s\n' "$FISH_RC"
+    fi
+
+    local pair rc_file source_file
+    for pair in "${rc_pairs[@]+"${rc_pairs[@]}"}"; do
+        rc_file="${pair%%|*}"
+        source_file="${pair#*|}"
         [ -n "$rc_file" ] || continue
         if python3 - "$rc_file" "$AHR_BLOCK_START" "$AHR_BLOCK_END" "$source_file" <<'PY'
 import pathlib
@@ -545,12 +713,7 @@ PY
             printf 'FAIL shell block: %s\n' "$rc_file" >&2
             failures=$((failures + 1))
         fi
-    done <<EOF
-$BASH_RC|$TARGET_DIR/shell/agent-resume-history.sh
-$(if [ -e "$BASH_PROFILE" ]; then printf '%s|%s\n' "$BASH_PROFILE" "$TARGET_DIR/shell/agent-resume-history.sh"; fi)
-$ZSH_RC|$TARGET_DIR/shell/agent-resume-history.sh
-$FISH_RC|$TARGET_DIR/shell/agent-resume-history.fish
-EOF
+    done
 
     local hook_file
     for hook_file in "${HOOK_FILES[@]}"; do
@@ -611,6 +774,9 @@ PY
         failures=$((failures + 1))
     fi
 
+    if [ "$BUN_MISSING" -eq 1 ]; then
+        printf 'NOTE: bun not found; OMP and Pi adapters require Bun (Claude, Codex, Traex, and Antigravity work without it).\n'
+    fi
     printf 'MANUAL hook trust: open Codex and Traex, run /hooks, and approve the registered hook if prompted.\n'
     if [ "$failures" -ne 0 ]; then
         printf 'Verification failed: %d machine-checkable problem(s).\n' "$failures" >&2
@@ -621,6 +787,7 @@ PY
 
 if [ "$MODE" = "verify" ]; then
     command -v python3 >/dev/null 2>&1 || fail "python3 is required"
+    resolve_shells
     verify_install
     exit $?
 fi
@@ -639,12 +806,18 @@ for rel in "${RUNTIME_FILES[@]}"; do
 done
 chmod +x "$TARGET_DIR/bin/agent-resume-history-hook" "$TARGET_DIR/bin/agent-resume-history-record"
 
-inject_rc "$BASH_RC" "$TARGET_DIR/shell/agent-resume-history.sh" posix
-if [ -e "$BASH_PROFILE" ]; then
-    inject_rc "$BASH_PROFILE" "$TARGET_DIR/shell/agent-resume-history.sh" posix
+if shell_selected bash; then
+    inject_rc "$BASH_RC" "$TARGET_DIR/shell/agent-resume-history.sh" posix
+    if [ -e "$BASH_PROFILE" ]; then
+        inject_rc "$BASH_PROFILE" "$TARGET_DIR/shell/agent-resume-history.sh" posix
+    fi
 fi
-inject_rc "$ZSH_RC" "$TARGET_DIR/shell/agent-resume-history.sh" posix
-inject_rc "$FISH_RC" "$TARGET_DIR/shell/agent-resume-history.fish" fish
+if shell_selected zsh; then
+    inject_rc "$ZSH_RC" "$TARGET_DIR/shell/agent-resume-history.sh" posix
+fi
+if shell_selected fish; then
+    inject_rc "$FISH_RC" "$TARGET_DIR/shell/agent-resume-history.fish" fish
+fi
 
 merge_hook "${HOOK_FILES[0]}" "$TARGET_DIR/adapters/codex-hooks.json"
 merge_hook "${HOOK_FILES[1]}" "$TARGET_DIR/adapters/codex-hooks.json"
@@ -655,11 +828,11 @@ merge_agy_hook "$AGY_HOOK_FILE" "$TARGET_DIR/adapters/agy-hooks.json"
 verify_install
 cat <<EOF
 
-Agent Resume History v0.1.0 installed successfully.
+Agent Resume History v0.2.0 installed successfully.
 Next steps:
-  1. Restart Bash/Zsh/Fish, or source its configured rc file.
-  2. In Codex and Traex, run /hooks and approve the AHR hook if prompted.
-  3. Smoke test: start omp, exit it, press Up, and confirm:
-       omp --resume <session-uuid>
+  1. Restart your configured shell(s), or source the configured rc file.
+  2. In Codex and Traex, run /hooks and approve the AHR hook if prompted (Antigravity auto-loads ~/.gemini/config/hooks.json).
+  3. Smoke test: start a fresh session (for example, agy or claude), exit it, press Up, and confirm:
+       agy --resume <session-uuid>
   4. Recheck at any time with: $AHR_SOURCE_DIR/install.sh --verify
 EOF

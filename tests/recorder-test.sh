@@ -2,8 +2,8 @@
 # tests/recorder-test.sh - Focused test suite for recorder and common library
 set -eu
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-ROOT_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd -P)
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+ROOT_DIR=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd -P)
 
 # Create isolated test environment
 TMP_TEST_DIR=$(mktemp -d)
@@ -13,7 +13,7 @@ export HOME="$TMP_TEST_DIR/home"
 export AHR_HOME="$TMP_TEST_DIR/ahr_home"
 mkdir -p "$HOME" "$AHR_HOME"
 
-# shellcheck source=../lib/agent-resume-history.sh
+# shellcheck source=../lib/agent-resume-history.sh disable=SC1091
 . "$ROOT_DIR/lib/agent-resume-history.sh"
 RECORD_BIN="$ROOT_DIR/bin/agent-resume-history-record"
 
@@ -75,8 +75,8 @@ set -e
 
 echo "=== Test 3: ahr_create_marker ==="
 marker_path=$(ahr_create_marker)
-[ -n "$marker_path" ] && [ -f "$marker_path" ]
-assert_status 0 $? "Marker file created"
+if [ -n "$marker_path" ] && [ -f "$marker_path" ]; then rc=0; else rc=1; fi
+assert_status 0 "$rc" "Marker file created"
 
 case "$marker_path" in
     /*) assert_status 0 0 "Marker path is absolute" ;;
@@ -100,8 +100,8 @@ assert_eq "$uuid_lower" "$content" "Marker contains canonical lowercase UUID"
 echo "=== Test 5: ahr_read_and_remove_marker consumes valid marker ==="
 read_uuid=$(ahr_read_and_remove_marker "$marker_path")
 assert_eq "$uuid_lower" "$read_uuid" "Read output matches canonical UUID"
-[ ! -f "$marker_path" ]
-assert_status 0 $? "Marker file unlinked after read"
+if [ ! -f "$marker_path" ]; then rc=0; else rc=1; fi
+assert_status 0 "$rc" "Marker file unlinked after read"
 
 echo "=== Test 6: Malformed content removed and rejected by ahr_read_and_remove_marker ==="
 marker2=$(ahr_create_marker)
@@ -112,8 +112,8 @@ bad_st=$?
 set -e
 assert_status 1 $bad_st "Read of malformed marker returns non-zero"
 assert_eq "" "$bad_uuid" "No output emitted on malformed read"
-[ ! -f "$marker2" ]
-assert_status 0 $? "Malformed safe marker unlinked per contract"
+if [ ! -f "$marker2" ]; then rc=0; else rc=1; fi
+assert_status 0 "$rc" "Malformed safe marker unlinked per contract"
 
 echo "=== Test 7: Record with single argument using AHR_RUN_FILE ==="
 marker3=$(ahr_create_marker)
@@ -216,8 +216,8 @@ assert_eq "$uuid_lower" "$(cat "$gnu_marker")" "GNU-style stat: marker holds can
 gnu_read=$(ahr_read_and_remove_marker "$gnu_marker" 2>/dev/null)
 assert_status 0 $? "GNU-style stat: read of 0600 marker succeeds"
 assert_eq "$uuid_lower" "$gnu_read" "GNU-style stat: read returns canonical UUID"
-[ ! -e "$gnu_marker" ]
-assert_status 0 $? "GNU-style stat: marker deleted after read"
+if [ ! -e "$gnu_marker" ]; then rc=0; else rc=1; fi
+assert_status 0 "$rc" "GNU-style stat: marker deleted after read"
 
 # Standalone recorder copy exercises the built-in fallback validator
 solo_dir="$TMP_TEST_DIR/solo/bin"

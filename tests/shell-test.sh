@@ -176,8 +176,42 @@ set -e
 [ ! -e "$TEST_AHR_HOME/bin/.ahr-unlisted-test" ] || { echo "FAIL: installer copied an unlisted source artifact"; exit 1; }
 rm -f "$UNLISTED_SOURCE"
 [ "$PREINSTALL_VERIFY_STATUS" -ne 0 ] || { echo "FAIL: --verify passed before installation"; exit 1; }
-echo "  [OK] Strict options, dry-run no-mutation, deterministic plan, and failing pre-install verify"
-"$WORKSPACE_ROOT/install.sh"
+
+# Flexible prerequisites: default install succeeds without fish/bun; --strict rejects; --shells selects subset.
+MIN_BIN="$TMP_TEST_DIR/min_bin"
+MIN_HOME="$TMP_TEST_DIR/min_home"
+MIN_AHR_HOME="$TMP_TEST_DIR/min_ahr_home"
+mkdir -p "$MIN_BIN" "$MIN_HOME"
+for tool in bash python3 env mkdir cp chmod rm cmp cat grep dirname mktemp sh touch; do
+    tool_path="$(command -v "$tool")"
+    ln -sf "$tool_path" "$MIN_BIN/$tool"
+done
+set +e
+PATH="$MIN_BIN" HOME="$MIN_HOME" AHR_HOME="$MIN_AHR_HOME" "$WORKSPACE_ROOT/install.sh" --strict --dry-run >/dev/null 2>&1
+STRICT_MISSING_STATUS=$?
+set -e
+[ "$STRICT_MISSING_STATUS" -ne 0 ] || { echo "FAIL: --strict accepted missing fish/zsh/bun"; exit 1; }
+[ ! -e "$MIN_AHR_HOME" ] || { echo "FAIL: --strict --dry-run mutated filesystem"; exit 1; }
+
+MIN_INSTALL_OUT=$(PATH="$MIN_BIN" HOME="$MIN_HOME" AHR_HOME="$MIN_AHR_HOME" "$WORKSPACE_ROOT/install.sh")
+printf '%s\n' "$MIN_INSTALL_OUT" | grep -qF "SKIP shell block (not installed): $MIN_HOME/.config/fish/config.fish" || { echo "FAIL: minimal install did not report skipped fish"; exit 1; }
+printf '%s\n' "$MIN_INSTALL_OUT" | grep -qF "NOTE: bun not found;" || { echo "FAIL: minimal install did not note missing bun"; exit 1; }
+[ -f "$MIN_HOME/.bashrc" ] && [ ! -e "$MIN_HOME/.config/fish/config.fish" ] || { echo "FAIL: minimal install touched unrequested fish config"; exit 1; }
+PATH="$MIN_BIN" HOME="$MIN_HOME" AHR_HOME="$MIN_AHR_HOME" "$WORKSPACE_ROOT/install.sh" --verify >/dev/null
+
+SUBSET_HOME="$TMP_TEST_DIR/subset_home"
+SUBSET_AHR_HOME="$TMP_TEST_DIR/subset_ahr_home"
+mkdir -p "$SUBSET_HOME"
+HOME="$SUBSET_HOME" AHR_HOME="$SUBSET_AHR_HOME" "$WORKSPACE_ROOT/install.sh" --shells bash,zsh >/dev/null
+[ -f "$SUBSET_HOME/.bashrc" ] && [ -f "$SUBSET_HOME/.zshrc" ] && [ ! -e "$SUBSET_HOME/.config/fish/config.fish" ] || { echo "FAIL: --shells bash,zsh did not limit configured rc files"; exit 1; }
+HOME="$SUBSET_HOME" AHR_HOME="$SUBSET_AHR_HOME" "$WORKSPACE_ROOT/install.sh" --verify --shells bash,zsh >/dev/null
+set +e
+"$WORKSPACE_ROOT/install.sh" --shells bogus >/dev/null 2>&1
+BAD_SHELL_STATUS=$?
+set -e
+[ "$BAD_SHELL_STATUS" -eq 2 ] || { echo "FAIL: invalid --shells did not exit 2"; exit 1; }
+echo "  [OK] Strict options, auto-detected shells, --shells subset, dry-run no-mutation, and failing pre-install verify"
+"$WORKSPACE_ROOT/install.sh" --strict
 
 VERIFY_OUTPUT=$("$WORKSPACE_ROOT/install.sh" --verify)
 printf '%s\n' "$VERIFY_OUTPUT" | grep -qF "Verification passed: installed artifacts and registrations are complete." || { echo "FAIL: --verify omitted success summary"; exit 1; }
@@ -466,7 +500,7 @@ EOF
 
 
 # 2-5. Mock agent binaries and Bash, Zsh, Fish wrapper tests
-# shellcheck source=./shell-wrappers-test.sh
+# shellcheck source=./shell-wrappers-test.sh disable=SC1091
 . "$SCRIPT_DIR/shell-wrappers-test.sh"
 
 # -------------------------------------------------------------

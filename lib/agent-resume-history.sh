@@ -74,6 +74,7 @@ ahr_validate_marker() {
     [ -w "$m" ] || return 1
 
     # Check ownership: must be owned by current user
+    # shellcheck disable=SC3067
     if ! [ -O "$m" ] 2>/dev/null; then
         cur_uid=$(id -u 2>/dev/null || :)
         # GNU stat rejects BSD's -f format by writing file-system information to

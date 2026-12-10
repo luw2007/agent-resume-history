@@ -2,21 +2,52 @@ name: Test
 
 on:
   push:
+    branches: [main]
+    tags: ["v*"]
   pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install lint prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes bash fish python3 shellcheck zsh
+
+      - name: ShellCheck
+        run: |
+          shellcheck -s sh bin/agent-resume-history-record lib/agent-resume-history.sh tests/recorder-test.sh tests/adapters-test.sh
+          shellcheck -s bash install.sh uninstall.sh shell/agent-resume-history.sh tests/shell-test.sh tests/e2e-test.sh
+
+      - name: Syntax and JSON validation
+        run: |
+          bash -n install.sh uninstall.sh shell/agent-resume-history.sh tests/shell-test.sh tests/shell-wrappers-test.sh tests/e2e-test.sh
+          zsh -n shell/agent-resume-history.sh
+          fish -n shell/agent-resume-history.fish
+          python3 -B -c 'import py_compile; py_compile.compile("bin/agent-resume-history-hook", doraise=True)'
+          python3 -c 'import glob, json; [json.load(open(p)) for p in sorted(glob.glob("adapters/*.json"))]'
+
   test:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install shell prerequisites (Linux)
         if: runner.os == 'Linux'
