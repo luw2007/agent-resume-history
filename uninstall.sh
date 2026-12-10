@@ -6,6 +6,8 @@ TARGET_DIR="${AHR_HOME:-${HOME:-}/.local/share/agent-resume-history}"
 AHR_BLOCK_START="# >>> agent-resume-history initialize >>>"
 AHR_BLOCK_END="# <<< agent-resume-history initialize <<<"
 HOOK_COMMAND='"${AHR_HOME:-$HOME/.local/share/agent-resume-history}/bin/agent-resume-history-hook" 2>/dev/null || :'
+AGY_HOOK_COMMAND='"${AHR_HOME:-$HOME/.local/share/agent-resume-history}/bin/agent-resume-history-hook" 2>/dev/null || :; printf '\''{}\n'\'
+AGY_HOOK_FILE="${HOME:-}/.gemini/config/hooks.json"
 RUNTIME_FILES=(
     "bin/agent-resume-history-hook"
     "bin/agent-resume-history-record"
@@ -14,6 +16,7 @@ RUNTIME_FILES=(
     "adapters/claude-settings.json"
     "adapters/codex-hooks.json"
     "adapters/traex-hooks.json"
+    "adapters/agy-hooks.json"
     "shell/agent-resume-history.sh"
     "shell/agent-resume-history.fish"
 )
@@ -26,7 +29,7 @@ command -v python3 >/dev/null 2>&1 || { echo "Error: python3 is required" >&2; e
 # half-uninstall when a later rc block or hook file is malformed.
 python3 - "$AHR_BLOCK_START" "$AHR_BLOCK_END" "$HOOK_COMMAND" "$TARGET_DIR" \
     "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.zshrc" "$HOME/.config/fish/config.fish" \
-    -- "$HOME/.code/hooks.json" "$HOME/.codex/hooks.json" "$HOME/.trae/cli/hooks.json" "$HOME/.trae/hooks.json" <<'PY'
+    -- "$HOME/.code/hooks.json" "$HOME/.codex/hooks.json" "$HOME/.trae/cli/hooks.json" "$HOME/.trae/hooks.json" "$AGY_HOOK_FILE" <<'PY'
 import json
 import os
 import pathlib
@@ -211,6 +214,70 @@ print(f"Removed AHR hook: {path}")
 PY
 }
 
+clean_agy_hook() {
+    local target="$1"
+    [ -f "$target" ] || return 0
+    python3 - "$target" "$AGY_HOOK_COMMAND" <<'PY'
+import json
+import os
+import pathlib
+import stat
+import sys
+import tempfile
+
+path = pathlib.Path(sys.argv[1])
+expected = sys.argv[2]
+try:
+    data = json.loads(path.read_text(encoding="utf-8"))
+except Exception as exc:
+    print(f"Error: refusing invalid JSON in {path}: {exc}", file=sys.stderr)
+    raise SystemExit(1)
+if not isinstance(data, dict):
+    print(f"Error: refusing non-object JSON in {path}", file=sys.stderr)
+    raise SystemExit(1)
+entry = data.get("agent-resume-history")
+if not isinstance(entry, dict):
+    raise SystemExit(0)
+entries = entry.get("SessionStart")
+if not isinstance(entries, list):
+    raise SystemExit(0)
+
+def managed(hook):
+    return (
+        isinstance(hook, dict)
+        and hook.get("type") == "command"
+        and hook.get("command") == expected
+    )
+
+nested = [hook for hook in entries if not managed(hook)]
+if len(nested) == len(entries):
+    raise SystemExit(0)
+
+if nested:
+    entry["SessionStart"] = nested
+elif set(entry) == {"SessionStart"}:
+    del data["agent-resume-history"]
+else:
+    entry["SessionStart"] = []
+
+mode = stat.S_IMODE(path.stat().st_mode)
+fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.ahr.", dir=path.parent)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        json.dump(data, out, indent=2)
+        out.write("\n")
+    os.chmod(temp_name, mode)
+    os.replace(temp_name, path)
+except BaseException:
+    try:
+        os.unlink(temp_name)
+    except FileNotFoundError:
+        pass
+    raise
+print(f"Removed AHR hook: {path}")
+PY
+}
+
 clean_rc "$HOME/.bashrc"
 clean_rc "$HOME/.bash_profile"
 clean_rc "$HOME/.zshrc"
@@ -219,6 +286,7 @@ clean_hook "$HOME/.code/hooks.json"
 clean_hook "$HOME/.codex/hooks.json"
 clean_hook "$HOME/.trae/cli/hooks.json"
 clean_hook "$HOME/.trae/hooks.json"
+clean_agy_hook "$AGY_HOOK_FILE"
 
 if [ -d "$TARGET_DIR" ] && [ ! -L "$TARGET_DIR" ]; then
     removed=0

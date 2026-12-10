@@ -81,6 +81,21 @@ _ahr_should_bypass() {
                 esac
             done
             ;;
+        agy)
+            # agy subcommands and resume/continue/print flags
+            case "$1" in
+                acp|agent|agents|changelog|conversations|help|install|mcp|mic-serve|models|plugin|plugins|remote-control|update|usage)
+                    return 0
+                    ;;
+            esac
+            for arg in "$@"; do
+                case "$arg" in
+                    -r|-r=*|--resume|--resume=*|--conversation|--conversation=*|-c|--continue|-p|-p=*|--print|--print=*|--prompt|--prompt=*)
+                        return 0
+                        ;;
+                esac
+            done
+            ;;
     esac
 
     return 1
@@ -147,8 +162,8 @@ ahr_run() {
                 extra_flags=(--settings "$ahr_root/adapters/claude-settings.json")
             fi
             ;;
-        code|traex)
-            # Code and Traex use global SessionStart hooks
+        code|traex|agy)
+            # Code, Traex, and Antigravity use global SessionStart hooks
             extra_flags=()
             ;;
     esac
@@ -174,6 +189,7 @@ ahr_run() {
             claude) resume_cmd="claude --resume $uuid" ;;
             code) resume_cmd="code resume $uuid" ;;
             traex) resume_cmd="traex resume $uuid" ;;
+            agy) resume_cmd="agy --resume $uuid" ;;
         esac
 
         if [ -n "$resume_cmd" ]; then
@@ -190,7 +206,7 @@ ahr_run() {
 
 _ahr_define_wrappers() {
     local _ahr_cmd
-    for _ahr_cmd in omp pi claude code traex; do
+    for _ahr_cmd in omp pi claude code traex agy; do
         if [ -n "${BASH_VERSION:-}" ]; then
             if [ "$(type -t "$_ahr_cmd" 2>/dev/null)" = "function" ]; then
                 continue

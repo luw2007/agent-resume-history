@@ -7,6 +7,7 @@ TARGET_DIR="${AHR_HOME:-${HOME:-}/.local/share/agent-resume-history}"
 AHR_BLOCK_START="# >>> agent-resume-history initialize >>>"
 AHR_BLOCK_END="# <<< agent-resume-history initialize <<<"
 HOOK_COMMAND='"${AHR_HOME:-$HOME/.local/share/agent-resume-history}/bin/agent-resume-history-hook" 2>/dev/null || :'
+AGY_HOOK_COMMAND='"${AHR_HOME:-$HOME/.local/share/agent-resume-history}/bin/agent-resume-history-hook" 2>/dev/null || :; printf '\''{}\n'\'
 MODE="install"
 
 usage() {
@@ -42,6 +43,7 @@ HOOK_FILES=(
     "${HOME:-}/.trae/cli/hooks.json"
     "${HOME:-}/.trae/hooks.json"
 )
+AGY_HOOK_FILE="${HOME:-}/.gemini/config/hooks.json"
 RUNTIME_FILES=(
     "bin/agent-resume-history-hook"
     "bin/agent-resume-history-record"
@@ -50,6 +52,7 @@ RUNTIME_FILES=(
     "adapters/claude-settings.json"
     "adapters/codex-hooks.json"
     "adapters/traex-hooks.json"
+    "adapters/agy-hooks.json"
     "shell/agent-resume-history.sh"
     "shell/agent-resume-history.fish"
 )
@@ -177,6 +180,58 @@ for path in targets:
 PY
 }
 
+validate_agy_hook_json() {
+    python3 - "$AHR_SOURCE_DIR/adapters/agy-hooks.json" "$1" <<'PY'
+import json
+import pathlib
+import sys
+
+template = pathlib.Path(sys.argv[1])
+target = pathlib.Path(sys.argv[2])
+try:
+    data = json.loads(template.read_text(encoding="utf-8"))
+    entry = data["agent-resume-history"]
+    if not isinstance(entry, dict):
+        raise ValueError("agent-resume-history must be an object")
+    entries = entry["SessionStart"]
+    if not isinstance(entries, list) or not entries or not isinstance(entries[0], dict):
+        raise ValueError("agent-resume-history.SessionStart must be a non-empty list")
+except Exception as exc:
+    print(f"Error: invalid hook template {template}: {exc}", file=sys.stderr)
+    raise SystemExit(1)
+
+if not target.exists():
+    raise SystemExit(0)
+if target.is_symlink() or not target.is_file():
+    print(f"Error: unsafe hook path: {target}", file=sys.stderr)
+    raise SystemExit(1)
+try:
+    raw = target.read_text(encoding="utf-8")
+except Exception as exc:
+    print(f"Error: {target} cannot be read: {exc}", file=sys.stderr)
+    raise SystemExit(1)
+if not raw.strip():
+    raise SystemExit(0)
+try:
+    data = json.loads(raw)
+except Exception as exc:
+    print(f"Error: {target} contains invalid JSON: {exc}", file=sys.stderr)
+    raise SystemExit(1)
+if not isinstance(data, dict):
+    print(f"Error: {target} root must be a JSON object", file=sys.stderr)
+    raise SystemExit(1)
+if "agent-resume-history" in data:
+    entry = data["agent-resume-history"]
+    if not isinstance(entry, dict):
+        print(f"Error: {target} field 'agent-resume-history' must be an object", file=sys.stderr)
+        raise SystemExit(1)
+    session_start = entry.get("SessionStart", [])
+    if not isinstance(session_start, list):
+        print(f"Error: {target} field 'agent-resume-history.SessionStart' must be an array", file=sys.stderr)
+        raise SystemExit(1)
+PY
+}
+
 preflight() {
     [ -n "${HOME:-}" ] || fail "HOME must be set"
     case "$HOME" in /*) ;; *) fail "HOME must be an absolute path" ;; esac
@@ -193,7 +248,7 @@ preflight() {
     done
 
     local path
-    for path in "$BASH_RC" "$ZSH_RC" "$FISH_RC" "${HOOK_FILES[@]}"; do
+    for path in "$BASH_RC" "$ZSH_RC" "$FISH_RC" "${HOOK_FILES[@]}" "$AGY_HOOK_FILE"; do
         validate_destination "$path" file
     done
     if [ -e "$BASH_PROFILE" ] || [ -L "$BASH_PROFILE" ]; then
@@ -208,6 +263,7 @@ preflight() {
     done
     validate_rc_blocks "$BASH_RC" "$BASH_PROFILE" "$ZSH_RC" "$FISH_RC"
     validate_hooks_json "${HOOK_FILES[@]}"
+    validate_agy_hook_json "$AGY_HOOK_FILE"
 }
 
 print_plan() {
@@ -227,6 +283,7 @@ print_plan() {
     for hook_file in "${HOOK_FILES[@]}"; do
         printf 'PLAN merge hook: %s -> hooks.SessionStart\n' "$hook_file"
     done
+    printf 'PLAN merge hook: %s -> agent-resume-history.SessionStart\n' "$AGY_HOOK_FILE"
     printf 'MANUAL after install: review and approve Codex/Traex hooks with /hooks.\n'
 }
 
@@ -374,6 +431,75 @@ print(f"Configured: {target}")
 PY
 }
 
+merge_agy_hook() {
+    local target="$1"
+    local template="$2"
+    mkdir -p "$(dirname "$target")"
+    python3 - "$target" "$template" <<'PY'
+import json
+import os
+import pathlib
+import stat
+import sys
+import tempfile
+
+target = pathlib.Path(sys.argv[1])
+template = pathlib.Path(sys.argv[2])
+raw = target.read_text(encoding="utf-8") if target.exists() else ""
+data = json.loads(raw) if raw.strip() else {}
+template_entry = json.loads(template.read_text(encoding="utf-8"))["agent-resume-history"]
+expected_hook = template_entry["SessionStart"][0]
+expected_command = expected_hook["command"]
+entry = data.setdefault("agent-resume-history", {})
+session_start = entry.setdefault("SessionStart", [])
+
+def managed(hook):
+    return (
+        isinstance(hook, dict)
+        and hook.get("type") == "command"
+        and hook.get("command") == expected_command
+    )
+
+found = False
+changed = False
+updated = []
+for hook in session_start:
+    if not managed(hook):
+        updated.append(hook)
+        continue
+    if not found:
+        updated.append(expected_hook)
+        found = True
+        changed = changed or hook != expected_hook
+    else:
+        changed = True
+
+if found:
+    session_start[:] = updated
+    if not changed:
+        print(f"Already configured: {target}")
+        raise SystemExit(0)
+else:
+    session_start.append(expected_hook)
+
+old_mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else 0o600
+fd, temp_name = tempfile.mkstemp(prefix=f".{target.name}.ahr.", dir=target.parent)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        json.dump(data, out, indent=2)
+        out.write("\n")
+    os.chmod(temp_name, old_mode)
+    os.replace(temp_name, target)
+except BaseException:
+    try:
+        os.unlink(temp_name)
+    except FileNotFoundError:
+        pass
+    raise
+print(f"Configured: {target}")
+PY
+}
+
 verify_install() {
     local failures=0
     local rel
@@ -455,6 +581,36 @@ PY
         fi
     done
 
+    if python3 - "$AGY_HOOK_FILE" "$AGY_HOOK_COMMAND" <<'PY'
+import json
+import pathlib
+import sys
+path = pathlib.Path(sys.argv[1])
+expected = sys.argv[2]
+try:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    entry = data["agent-resume-history"]
+    if not isinstance(entry, dict) or entry.get("enabled", True) is False:
+        raise SystemExit(1)
+    entries = entry["SessionStart"]
+    if not isinstance(entries, list):
+        raise SystemExit(1)
+    matches = [
+        hook
+        for hook in entries if isinstance(hook, dict)
+        if hook.get("type") == "command" and hook.get("command") == expected
+    ]
+except Exception:
+    raise SystemExit(1)
+raise SystemExit(0 if len(matches) == 1 else 1)
+PY
+    then
+        printf 'PASS hook registration: %s\n' "$AGY_HOOK_FILE"
+    else
+        printf 'FAIL hook registration: %s\n' "$AGY_HOOK_FILE" >&2
+        failures=$((failures + 1))
+    fi
+
     printf 'MANUAL hook trust: open Codex and Traex, run /hooks, and approve the registered hook if prompted.\n'
     if [ "$failures" -ne 0 ]; then
         printf 'Verification failed: %d machine-checkable problem(s).\n' "$failures" >&2
@@ -494,6 +650,7 @@ merge_hook "${HOOK_FILES[0]}" "$TARGET_DIR/adapters/codex-hooks.json"
 merge_hook "${HOOK_FILES[1]}" "$TARGET_DIR/adapters/codex-hooks.json"
 merge_hook "${HOOK_FILES[2]}" "$TARGET_DIR/adapters/traex-hooks.json"
 merge_hook "${HOOK_FILES[3]}" "$TARGET_DIR/adapters/traex-hooks.json"
+merge_agy_hook "$AGY_HOOK_FILE" "$TARGET_DIR/adapters/agy-hooks.json"
 
 verify_install
 cat <<EOF

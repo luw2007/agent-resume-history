@@ -86,6 +86,21 @@ function _ahr_should_bypass
                         return 0
                 end
             end
+
+        case agy
+            # agy subcommands and resume/continue/print flags
+            if test (count $argv) -ge 1
+                switch $argv[1]
+                    case acp agent agents changelog conversations help install mcp mic-serve models plugin plugins remote-control update usage
+                        return 0
+                end
+            end
+            for arg in $argv
+                switch $arg
+                    case -r '-r=*' --resume '--resume=*' --conversation '--conversation=*' -c --continue -p '-p=*' --print '--print=*' --prompt '--prompt=*'
+                        return 0
+                end
+            end
     end
 
     return 1
@@ -149,8 +164,8 @@ function ahr_run --description "Run an agent command wrapped with history resume
             if test -f "$ahr_root/adapters/claude-settings.json"
                 set extra_args --settings "$ahr_root/adapters/claude-settings.json"
             end
-        case code traex
-            # Code and Traex use global SessionStart hooks installed in hooks.json
+        case code traex agy
+            # Code, Traex, and Antigravity use global SessionStart hooks installed in hooks.json
             set extra_args
     end
 
@@ -182,6 +197,8 @@ function ahr_run --description "Run an agent command wrapped with history resume
                 set resume_cmd "code resume $uuid"
             case traex
                 set resume_cmd "traex resume $uuid"
+            case agy
+                set resume_cmd "agy --resume $uuid"
         end
 
         if test -n "$resume_cmd"
@@ -195,7 +212,7 @@ end
 # Compose once with pre-existing Fish functions, then expose AHR wrappers.
 begin
     set -q _ahr_wrapped_commands; or set -g _ahr_wrapped_commands
-    for cmd in omp pi claude code traex
+    for cmd in omp pi claude code traex agy
         if contains -- $cmd $_ahr_wrapped_commands
             continue
         end

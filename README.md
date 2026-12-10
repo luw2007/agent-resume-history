@@ -21,6 +21,7 @@ AHR wraps supported agent commands in your interactive shell. When a new session
 | Claude Code (`claude`) | `claude --resume UUID` | Yes | Yes | Yes |
 | Codex CLI (`code`) | `code resume UUID` | Yes | Yes | Yes |
 | TraeCode CLI (`traex`) | `traex resume UUID` | Yes | Yes | Yes |
+| Antigravity CLI (`agy`) | `agy --resume UUID` | Yes | Yes | Yes |
 
 macOS and Linux are supported. AHR only records fresh interactive sessions. Help, version, print/non-interactive, explicit resume, continue, and fork invocations bypass recording.
 
@@ -113,11 +114,13 @@ It additively merges one `hooks.SessionStart` entry into each of these JSON file
 - `~/.trae/cli/hooks.json`
 - `~/.trae/hooks.json`
 
+It also additively merges one `agent-resume-history.SessionStart` named hook entry into `~/.gemini/config/hooks.json` for Antigravity CLI (`agy`) while preserving unrelated named hooks and keys.
+
 Installation is idempotent. Existing invalid JSON, malformed AHR blocks, missing prerequisites, unreadable source artifacts, unsafe symlink destinations, or unwritable destinations fail before the first filesystem mutation.
 
 ## Existing shell functions
 
-Fish can faithfully copy functions. If `omp`, `pi`, `claude`, `code`, or `traex` is already a Fish function when AHR is sourced, AHR copies it once to a private `_ahr_original_<name>` function and composes around it. Re-sourcing does not wrap it again.
+Fish can faithfully copy functions. If `omp`, `pi`, `claude`, `code`, `traex`, or `agy` is already a Fish function when AHR is sourced, AHR copies it once to a private `_ahr_original_<name>` function and composes around it. Re-sourcing does not wrap it again.
 
 Bash and Zsh do not offer a portable, faithful function-copy mechanism across supported versions. AHR therefore leaves an existing function of the same name untouched. To opt that function into AHR, call the public runner explicitly:
 

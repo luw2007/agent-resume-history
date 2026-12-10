@@ -23,10 +23,14 @@ def main():
     if not isinstance(data, dict):
         return
 
-    if data.get("agent_id"):
+    if data.get("agent_id") or data.get("agentId"):
         return
 
-    session_id = data.get("session_id") or data.get("thread_id")
+    session_id = (
+        data.get("session_id")
+        or data.get("thread_id")
+        or data.get("conversationId")
+    )
     if not session_id and isinstance(data.get("session"), dict):
         session_id = data["session"].get("id")
 

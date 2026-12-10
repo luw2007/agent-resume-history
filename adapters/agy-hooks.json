@@ -1,0 +1,11 @@
+{
+  "agent-resume-history": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "\"${AHR_HOME:-$HOME/.local/share/agent-resume-history}/bin/agent-resume-history-hook\" 2>/dev/null || :; printf '{}\\n'",
+        "timeout": 5
+      }
+    ]
+  }
+}

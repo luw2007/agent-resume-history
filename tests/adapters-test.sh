@@ -109,6 +109,56 @@ if [ "$RECORDED" != "$TRAEX_UUID" ]; then
 fi
 echo "  [OK] Traex payload recorded correctly"
 
+# 1.4b Antigravity (agy) payload format (conversationId + {} stdout)
+AGY_CMD=$(python3 -c '
+import json
+with open("adapters/agy-hooks.json") as f:
+    d = json.load(f)
+print(d["agent-resume-history"]["SessionStart"][0]["command"])
+')
+
+AGY_UUID="019d3333-4444-7555-8666-777788889999"
+PAYLOAD_AGY="{\"hookEventName\":\"SessionStart\",\"conversationId\":\"$AGY_UUID\",\"cwd\":\"/tmp\"}"
+AGY_OUT=$(printf '%s' "$PAYLOAD_AGY" | sh -c "$AGY_CMD")
+
+RECORDED=$(cat "$MARKER")
+if [ "$RECORDED" != "$AGY_UUID" ]; then
+    echo "FAIL: Antigravity hook wrote '$RECORDED', expected '$AGY_UUID'" >&2
+    exit 1
+fi
+if [ "$AGY_OUT" != "{}" ]; then
+    echo "FAIL: Antigravity hook stdout was '$AGY_OUT', expected '{}'" >&2
+    exit 1
+fi
+echo "  [OK] Antigravity payload recorded correctly with {} stdout"
+
+# 1.4c Antigravity camelCase subagent rejection (agentId)
+AGY_SUBAGENT_UUID="019d9999-9999-7555-8666-777788889999"
+PAYLOAD_AGY_SUB="{\"hookEventName\":\"SessionStart\",\"agentId\":\"sub-456\",\"conversationId\":\"$AGY_SUBAGENT_UUID\"}"
+AGY_SUB_OUT=$(printf '%s' "$PAYLOAD_AGY_SUB" | sh -c "$AGY_CMD")
+
+RECORDED=$(cat "$MARKER")
+if [ "$RECORDED" != "$AGY_UUID" ]; then
+    echo "FAIL: Antigravity subagent payload overwrote marker: '$RECORDED'" >&2
+    exit 1
+fi
+if [ "$AGY_SUB_OUT" != "{}" ]; then
+    echo "FAIL: Antigravity subagent stdout was '$AGY_SUB_OUT', expected '{}'" >&2
+    exit 1
+fi
+echo "  [OK] Antigravity subagent payload rejected with {} stdout"
+
+# 1.4d Antigravity no-marker run emits {} stdout as no-op
+AGY_NOMARKER_OUT=$(
+    unset AHR_RUN_FILE
+    printf '%s' "{\"hookEventName\":\"SessionStart\",\"conversationId\":\"019a1111-2222-7333-8444-555566667777\"}" | sh -c "$AGY_CMD"
+)
+if [ "$AGY_NOMARKER_OUT" != "{}" ]; then
+    echo "FAIL: Antigravity no-marker stdout was '$AGY_NOMARKER_OUT', expected '{}'" >&2
+    exit 1
+fi
+echo "  [OK] Antigravity no-marker run emits {} stdout cleanly"
+
 # 1.5 thread_id support
 THREAD_UUID="019e5555-6666-7777-8888-999900001111"
 PAYLOAD_THREAD="{\"hook_event_name\":\"SessionStart\",\"thread_id\":\"$THREAD_UUID\"}"
